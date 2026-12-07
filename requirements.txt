@@ -1,0 +1,9 @@
+# Laya Page Watch
+fastapi>=0.111
+uvicorn[standard]>=0.30
+playwright>=1.44
+
+# Laya (text) — convaiinnovations/laya-multilingual, 322M mmBERT,
+# NON-generative: text + typed questions -> probabilities.
+# torch + transformers iske saath aate hain.
+laya>=0.3.4

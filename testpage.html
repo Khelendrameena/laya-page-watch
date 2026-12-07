@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Laya Page Watch — E2E Test Page</title></head>
+<body>
+<h1>Cricket News</h1>
+<p id="p1">The captain said he will lead his team in the final match tomorrow.
+He has scored five centuries this season and his batting average is the best
+in the tournament. The coach praised him for his discipline and said the young
+boy from Jaipur has a bright future ahead of him in international cricket.</p>
+<div id="feed"></div>
+<script>
+// Har 3 sec me naya text add hota hai — MutationObserver ko ye pakadna hai
+const items = [
+  "She won the gold medal in the finals yesterday. Her coach said she trained " +
+  "for six years for this moment, and her family watched proudly as the young " +
+  "woman lifted the trophy for her country in front of a cheering crowd.",
+  "The actress announced her new film on Tuesday. She said the story is about " +
+  "a woman who starts her own business, and her character inspires many young " +
+  "girls. The director praised her performance and called her the finest " +
+  "actress of her generation."
+];
+let i = 0;
+setInterval(() => {
+  if (i >= items.length) return;
+  const p = document.createElement('p');
+  p.textContent = items[i++];
+  document.getElementById('feed').appendChild(p);
+}, 3000);
+</script>
+</body>
+</html>

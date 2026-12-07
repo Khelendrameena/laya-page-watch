@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laya Page Watch — Man ya Woman?</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0f1220;
+         color: #eef; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #9aa; font-size: 13px; margin-bottom: 16px; }
+  .badge { display: inline-block; font-size: 34px; font-weight: 800;
+           padding: 14px 30px; border-radius: 14px; background: #232842;
+           letter-spacing: 1px; }
+  .badge.man { background: #1d4ed8; } .badge.woman { background: #be185d; }
+  .badge.mixed { background: #7c3aed; } .badge.neutral { background: #374151; }
+  .bars { max-width: 520px; margin: 18px 0; }
+  .bar-row { display: flex; align-items: center; gap: 10px; margin: 6px 0;
+             font-size: 13px; }
+  .bar-row .lbl { width: 60px; }
+  .bar { flex: 1; height: 14px; background: #232842; border-radius: 7px;
+         overflow: hidden; }
+  .bar > div { height: 100%; transition: width .4s; }
+  #barMan { background: #3b82f6; } #barWoman { background: #ec4899; }
+  .status { font-size: 13px; color: #9aa; margin: 8px 0 16px; }
+  .status b { color: #eef; }
+  #log { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
+  .entry { background: #171b31; border-radius: 10px; padding: 10px 12px;
+           font-size: 13px; }
+  .entry .v { font-weight: 700; text-transform: uppercase; }
+  .entry .v.man { color: #60a5fa; } .entry .v.woman { color: #f472b6; }
+  .entry .v.mixed { color: #a78bfa; } .entry .v.neutral { color: #9ca3af; }
+  .entry .meta { color: #889; font-size: 11px; margin-top: 2px;
+                 word-break: break-all; }
+  .entry .sample { color: #ccd; margin-top: 4px; }
+  .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+          border: 2px solid #556; border-top-color: #eef;
+          animation: sp 0.8s linear infinite; vertical-align: -2px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<h1>🔎 Laya Page Watch</h1>
+<div class="sub">Chromium me jo page khologe, uska text real-time classify hota hai —
+baat <b>MAN</b> ki ho rahi hai ya <b>WOMAN</b> ki.</div>
+
+<div id="sessionBadge" class="badge neutral">…</div>
+<div class="bars">
+  <div class="bar-row"><span class="lbl">👨 Man</span>
+    <div class="bar"><div id="barMan" style="width:0%"></div></div>
+    <span id="pctMan">0%</span></div>
+  <div class="bar-row"><span class="lbl">👩 Woman</span>
+    <div class="bar"><div id="barWoman" style="width:0%"></div></div>
+    <span id="pctWoman">0%</span></div>
+</div>
+<div class="status" id="statusLine"><span class="spin"></span> Model load ho raha hai…</div>
+
+<h3 style="margin:18px 0 8px">Live log (naya text → verdict)</h3>
+<div id="log"></div>
+
+<script>
+const badge = document.getElementById('sessionBadge');
+const logEl = document.getElementById('log');
+const statusLine = document.getElementById('statusLine');
+const NAMES = {man: '👨 MAN', woman: '👩 WOMAN', mixed: '🟣 MIXED', neutral: '⚪ NEUTRAL'};
+
+function setSession(s) {
+  if (!s) return;
+  badge.textContent = NAMES[s.verdict] || s.verdict;
+  badge.className = 'badge ' + s.verdict;
+  document.getElementById('barMan').style.width = (s.p_man * 100) + '%';
+  document.getElementById('barWoman').style.width = (s.p_woman * 100) + '%';
+  document.getElementById('pctMan').textContent = Math.round(s.p_man * 100) + '%';
+  document.getElementById('pctWoman').textContent = Math.round(s.p_woman * 100) + '%';
+}
+function addEntry(e) {
+  const d = document.createElement('div');
+  d.className = 'entry';
+  d.innerHTML = '<span class="v ' + e.verdict + '">' + (NAMES[e.verdict] || e.verdict) +
+    '</span> · Man ' + Math.round(e.p_man * 100) + '% · Woman ' + Math.round(e.p_woman * 100) +
+    '% · <span style="color:#889">' + e.engine + '</span>' +
+    '<div class="sample"></div><div class="meta"></div>';
+  d.querySelector('.sample').textContent = e.sample || '';
+  d.querySelector('.meta').textContent = (e.title || '') + ' — ' + (e.url || '');
+  logEl.prepend(d);
+  while (logEl.children.length > 60) logEl.lastChild.remove();
+}
+function connect() {
+  const ws = new WebSocket('ws://' + location.host + '/ws');
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'init') {
+      setSession(m.session);
+      logEl.innerHTML = '';
+      (m.log || []).slice().reverse().forEach(addEntry);
+      statusLine.innerHTML = 'Model: <b>' + m.model + '</b> · Browser: <b>' + m.browser + '</b>';
+    } else if (m.type === 'verdict') {
+      addEntry(m); setSession(m.session);
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 2000);
+}
+connect();
+setInterval(async () => {
+  try {
+    const s = await (await fetch('/api/status')).json();
+    statusLine.innerHTML = 'Model: <b>' + s.model.status + ' (' + s.model.engine + ')</b>' +
+      ' · Browser: <b>' + s.browser + '</b>' +
+      (s.model.error ? ' · <span style="color:#f88">' + s.model.error + '</span>' : '');
+  } catch (e) {}
+}, 4000);
+</script>
+</body>
+</html>
