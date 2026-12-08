@@ -19,6 +19,10 @@ OBSERVER_JS = r"""
   if (window.__layaWatchInstalled) return;
   window.__layaWatchInstalled = true;
   window.__layaQueue = [];
+  const inBadge = (node) => {
+    const el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    return !!(el && el.closest && el.closest('#__layaBadge'));
+  };
   const push = (t) => {
     if (!t) return;
     t = t.replace(/\s+/g, ' ').trim();
@@ -27,8 +31,11 @@ OBSERVER_JS = r"""
   };
   const obs = new MutationObserver((muts) => {
     for (const m of muts) {
-      if (m.type === 'characterData') push(m.target.textContent);
+      if (m.type === 'characterData') {
+        if (!inBadge(m.target)) push(m.target.textContent);
+      }
       for (const n of m.addedNodes || []) {
+        if (inBadge(n)) continue;
         if (n.nodeType === 3) push(n.textContent);
         else if (n.nodeType === 1) push(n.innerText || n.textContent);
       }
@@ -48,14 +55,58 @@ OBSERVER_JS = r"""
 }
 """
 
+BADGE_JS = r"""
+(data) => {
+  let b = document.getElementById('__layaBadge');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = '__layaBadge';
+    b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:2147483647;' +
+      'padding:8px 14px;border-radius:999px;color:#fff;' +
+      'font:600 14px/1.2 system-ui,sans-serif;' +
+      'box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;';
+    (document.body || document.documentElement).appendChild(b);
+  }
+  if (b.textContent !== data.text) b.textContent = data.text;
+  b.style.background = data.color;
+  return true;
+}
+"""
+
+_BADGE_COLORS = {"man": "#1d4ed8", "woman": "#be185d",
+                 "mixed": "#7c3aed", "neutral": "#374151"}
+
+
+def _badge_state(info: dict | None) -> tuple[str, str]:
+    """Page ke latest verdict se badge ka (text, color). Verdict na ho
+    to 'padh raha hai' wali halat — badge hamesha dikhta hai taaki user
+    ko pata chale watch chal raha hai."""
+    if not info:
+        return ("👁 Laya: padh raha hai…", _BADGE_COLORS["neutral"])
+    v = info.get("verdict", "neutral")
+    pm = float(info.get("p_man", 0) or 0)
+    pw = float(info.get("p_woman", 0) or 0)
+    if v == "man":
+        text = f"👁 MAN {pm * 100:.0f}%"
+    elif v == "woman":
+        text = f"👁 WOMAN {pw * 100:.0f}%"
+    elif v == "mixed":
+        text = f"👁 MIXED {pm * 100:.0f}/{pw * 100:.0f}"
+    else:
+        text = "👁 NEUTRAL"
+    return (text, _BADGE_COLORS.get(v, _BADGE_COLORS["neutral"]))
+
+
 MAX_SEEN_PER_PAGE = 4000
 
 
 class PageWatcher:
     """on_text(page_title, page_url, text) callback par naye chunks."""
 
-    def __init__(self, on_text, start_url: str = "https://www.google.com"):
+    def __init__(self, on_text, start_url: str = "https://www.google.com",
+                 badge_for=None):
         self.on_text = on_text
+        self.badge_for = badge_for  # url -> latest verdict dict | None
         self.start_url = start_url
         self.browser = None
         self.context = None
@@ -129,12 +180,23 @@ class PageWatcher:
                     line = " ".join(line.split())
                     if len(line) < 12:
                         continue
+                    if line.startswith("👁") or "Laya:" in line:
+                        continue  # apna hi badge — classify mat karo
                     h = hashlib.md5(line.encode()).hexdigest()
                     if h not in seen:
                         seen.add(h)
                         self._emit(url, title, line)
                 if len(seen) > MAX_SEEN_PER_PAGE:
                     self._seen[url] = set(list(seen)[-2000:])
+            # 3) Page par hi verdict badge (overlay) — dashboard par
+            #    jaane ki zaroorat nahi, usi Chromium window me dikhta hai.
+            if self.badge_for is not None:
+                text_b, color_b = _badge_state(self.badge_for(url))
+                try:
+                    await page.evaluate(BADGE_JS,
+                                        {"text": text_b, "color": color_b})
+                except Exception:
+                    pass
         except Exception:
             pass  # page band ho gayi / navigate ho rahi hai — agla poll
 

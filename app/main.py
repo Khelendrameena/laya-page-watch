@@ -35,6 +35,7 @@ _buffer_chars = 0
 _log: deque = deque(maxlen=60)    # dashboard ke liye recent verdicts
 _sockets: set[WebSocket] = set()
 _totals = {"man": 0.0, "woman": 0.0, "chunks": 0}
+_page_latest: dict[str, dict] = {}  # url -> us page ka latest verdict (badge ke liye)
 _browser_status = {"status": "starting"}
 _watcher = None  # PageWatcher — debug counters ke liye
 _stats = {"captured_chars": 0, "chunks_seen": 0, "last_text_at": 0.0,
@@ -99,7 +100,14 @@ def _record_verdict(result: dict, text: str, title: str, url: str,
              "sample": text[:220], "at": now,
              "session": _session_verdict()}
     _log.appendleft(entry)
+    if url and not url.startswith("test://"):
+        _page_latest[url] = entry
     return entry
+
+
+def _badge_for(url: str) -> dict | None:
+    """Page ke overlay badge ke liye usi page ka latest verdict."""
+    return _page_latest.get(url)
 
 
 def _session_verdict() -> dict:
@@ -116,7 +124,8 @@ def _session_verdict() -> dict:
 async def _watch_task() -> None:
     global _watcher
     watcher = PageWatcher(
-        lambda t, u, x: _on_text(t, u, x), start_url=START_URL)
+        lambda t, u, x: _on_text(t, u, x), start_url=START_URL,
+        badge_for=_badge_for)
     _watcher = watcher
     _browser_status["status"] = "starting"
     try:
