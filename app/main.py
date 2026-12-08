@@ -35,7 +35,8 @@ _buffer_chars = 0
 _log: deque = deque(maxlen=60)    # dashboard ke liye recent verdicts
 _sockets: set[WebSocket] = set()
 _totals = {"man": 0.0, "woman": 0.0, "chunks": 0}
-_page_latest: dict[str, dict] = {}  # url -> us page ka latest verdict (badge ke liye)
+_page_latest: dict[str, dict] = {}  # url -> badge ke liye page ka kul verdict
+_page_acc: dict[str, dict] = {}     # url -> {man, woman} jama evidence (decay ke saath)
 _browser_status = {"status": "starting"}
 _watcher = None  # PageWatcher — debug counters ke liye
 _stats = {"captured_chars": 0, "chunks_seen": 0, "last_text_at": 0.0,
@@ -101,7 +102,21 @@ def _record_verdict(result: dict, text: str, title: str, url: str,
              "session": _session_verdict()}
     _log.appendleft(entry)
     if url and not url.startswith("test://"):
-        _page_latest[url] = entry
+        # Badge har batch par ulta-seedha na ho — page ka verdict uske
+        # saare batches ke kul evidence se banta hai (purana evidence
+        # har batch me 0.75x halka hota hai, taaki nayi baat-cheet
+        # dheere-dheere jeet sake).
+        acc = _page_acc.setdefault(url, {"man": 0.0, "woman": 0.0})
+        acc["man"] = acc["man"] * 0.75 + result["p_man"] * result["chars"]
+        acc["woman"] = (acc["woman"] * 0.75
+                        + result["p_woman"] * result["chars"])
+        tot = acc["man"] + acc["woman"]
+        if tot > 0:
+            from .classifier import _verdict as _v
+            pm, pw = acc["man"] / tot, acc["woman"] / tot
+            _page_latest[url] = {"verdict": _v(pm, pw),
+                                 "p_man": round(pm, 3),
+                                 "p_woman": round(pw, 3)}
     return entry
 
 

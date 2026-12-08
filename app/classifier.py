@@ -77,6 +77,53 @@ def heuristic_scores(text: str) -> tuple[float, float]:
     return m / total, w / total
 
 
+# --- Chat declaration layer ----------------------------------------------
+# Random-chat / comment style chhoti lines me log khud declare karte
+# hain: "M", "F", "male hu", "ladki hu", "22 M", "i am female" ...
+# Ye signal page ke BAARE me nahi, bolne wale ke baare me hai — Laya
+# (jo 'text kis ke baare me hai' batata hai) isse miss kar deta hai,
+# isliye alag deterministic layer. Sirf chhoti (<60 chars) lines par
+# lagta hai taaki article ke lambe sentences isme na aayein — wo model
+# aur heuristic ka kaam hai. "M or F?" jaise SAWAAL declaration nahi.
+_DECL_LABEL = re.compile(r"^\s*(stranger|you|me|partner)\s*:\s*",
+                         re.IGNORECASE)
+_DECL_Q = re.compile(
+    r"\b(m|male|boy)\b[^.\n]{0,8}\bor\b[^.\n]{0,8}\b(f|female|girl)\b"
+    r"|\b(f|female|girl)\b[^.\n]{0,8}\bor\b[^.\n]{0,8}\b(m|male|boy)\b",
+    re.IGNORECASE)
+_MAN_DECL = [re.compile(p, re.IGNORECASE) for p in (
+    r"^(m|male|boy|ladka|aadmi)[.!]*$",
+    r"^(m|male)\s*\d{1,2}[.!]*$",
+    r"^\d{1,2}\s*(m|male)[.!]*$",
+    r"\b(male|ladka|boy|aadmi)\s+(hu|hun|hoon|here|this side)\b",
+    r"\b(i am|i'm|im|mai|main|myself)\s+(a\s+)?(male|man|boy|ladka)\b",
+)]
+_WOMAN_DECL = [re.compile(p, re.IGNORECASE) for p in (
+    r"^(f|female|girl|ladki|aurat)[.!]*$",
+    r"^(f|female)\s*\d{1,2}[.!]*$",
+    r"^\d{1,2}\s*(f|female)[.!]*$",
+    r"\b(female|ladki|girl|aurat)\s+(hu|hun|hoon|here|this side)\b",
+    r"\b(i am|i'm|im|mai|main|myself)\s+(a\s+)?(female|woman|girl|ladki)\b",
+)]
+
+
+def chat_signals(text: str) -> tuple[int, int]:
+    """(man_declarations, woman_declarations) — chhoti lines me khud
+    bole gaye gender declarations ki ginti."""
+    dm = dw = 0
+    for raw in (text or "").split("\n"):
+        line = _DECL_LABEL.sub("", raw).strip()
+        if not line or len(line) > 60:
+            continue
+        if _DECL_Q.search(line):
+            continue  # "M or F?" sawal hai, jawab nahi
+        if any(p.search(line) for p in _MAN_DECL):
+            dm += 1
+        if any(p.search(line) for p in _WOMAN_DECL):
+            dw += 1
+    return dm, dw
+
+
 def _noul_prob(ans: dict) -> float | None:
     if not isinstance(ans, dict):
         return None
@@ -174,10 +221,20 @@ class GenderClassifier:
             p_woman = 0.6 * (lw or 0.0) + 0.4 * hw
             engine = self.engine
 
+        # Chat declarations sabse pakka signal hain — kisi ne khud
+        # "M" / "male hu" bola hai to wahi padho, model ke upar rakho.
+        dm, dw = chat_signals(text)
+        signal = None
+        if dm + dw > 0:
+            p_man = 0.65 * (dm / (dm + dw)) + 0.35 * p_man
+            p_woman = 0.65 * (dw / (dm + dw)) + 0.35 * p_woman
+            signal = ("declared-man" if dm > dw else
+                      "declared-woman" if dw > dm else "declared-both")
+
         verdict = _verdict(p_man, p_woman)
         return {"verdict": verdict, "p_man": round(p_man, 3),
                 "p_woman": round(p_woman, 3), "engine": engine,
-                "choice": choice, "chars": len(text)}
+                "choice": choice, "signal": signal, "chars": len(text)}
 
 
 def _verdict(p_man: float, p_woman: float) -> str:
