@@ -36,6 +36,9 @@ _log: deque = deque(maxlen=60)    # dashboard ke liye recent verdicts
 _sockets: set[WebSocket] = set()
 _totals = {"man": 0.0, "woman": 0.0, "chunks": 0}
 _browser_status = {"status": "starting"}
+_watcher = None  # PageWatcher — debug counters ke liye
+_stats = {"captured_chars": 0, "chunks_seen": 0, "last_text_at": 0.0,
+          "last_text_sample": ""}
 
 
 def _on_text(title: str, url: str, text: str) -> None:
@@ -43,6 +46,10 @@ def _on_text(title: str, url: str, text: str) -> None:
     _buffer.append({"title": title, "url": url, "text": text,
                     "at": time.time()})
     _buffer_chars += len(text)
+    _stats["captured_chars"] += len(text)
+    _stats["chunks_seen"] += 1
+    _stats["last_text_at"] = time.time()
+    _stats["last_text_sample"] = text[:120]
 
 
 async def _broadcast(msg: dict) -> None:
@@ -57,15 +64,18 @@ async def _broadcast(msg: dict) -> None:
 
 
 async def _classify_loop() -> None:
-    """Buffer jama ho (>=350 chars) ya 8 sec guzar jayein (>=120 chars)
-    to classify karke dashboard ko verdict bhejo."""
+    """Buffer jama ho (>=200 chars) ya 5 sec guzar jayein (>=60 chars)
+    to classify karke dashboard ko verdict bhejo.
+    Threshold chhota rakha hai taaki Google homepage jaise kam-text
+    wale page par bhi dashboard khaali na lage — pehle 350/120 tha,
+    isliye chhote pages par kuch dikhta hi nahi tha."""
     global _buffer, _buffer_chars
     last_flush = time.time()
     while True:
         await asyncio.sleep(0.5)
         now = time.time()
-        due = _buffer_chars >= 350 or (_buffer_chars >= 120
-                                        and now - last_flush > 8)
+        due = _buffer_chars >= 200 or (_buffer_chars >= 60
+                                        and now - last_flush > 5)
         if not due or not _buffer:
             continue
         batch, _buffer = _buffer, []
@@ -74,14 +84,22 @@ async def _classify_loop() -> None:
         text = "\n".join(c["text"] for c in batch)
         head = batch[-1]
         result = await asyncio.to_thread(classifier.classify, text)
-        _totals["man"] += result["p_man"] * result["chars"]
-        _totals["woman"] += result["p_woman"] * result["chars"]
-        _totals["chunks"] += 1
-        entry = {**result, "title": head["title"], "url": head["url"],
-                 "sample": text[:220], "at": now,
-                 "session": _session_verdict()}
-        _log.appendleft(entry)
+        entry = _record_verdict(result, text, head["title"], head["url"], now)
         await _broadcast({"type": "verdict", **entry})
+
+
+def _record_verdict(result: dict, text: str, title: str, url: str,
+                    now: float | None = None) -> dict:
+    """Ek classify result ko log + totals me daalo, entry wapas do."""
+    now = now or time.time()
+    _totals["man"] += result["p_man"] * result["chars"]
+    _totals["woman"] += result["p_woman"] * result["chars"]
+    _totals["chunks"] += 1
+    entry = {**result, "title": title, "url": url,
+             "sample": text[:220], "at": now,
+             "session": _session_verdict()}
+    _log.appendleft(entry)
+    return entry
 
 
 def _session_verdict() -> dict:
@@ -96,8 +114,10 @@ def _session_verdict() -> dict:
 
 
 async def _watch_task() -> None:
+    global _watcher
     watcher = PageWatcher(
         lambda t, u, x: _on_text(t, u, x), start_url=START_URL)
+    _watcher = watcher
     _browser_status["status"] = "starting"
     try:
         task = asyncio.create_task(watcher.run())
@@ -119,12 +139,39 @@ async def _startup() -> None:
 
 @app.get("/api/status")
 def status():
+    debug = {
+        "captured_chars": _stats["captured_chars"],
+        "chunks_seen": _stats["chunks_seen"],
+        "queued_chars": _buffer_chars,
+        "verdicts": _totals["chunks"],
+        "last_text_ago_s": (round(time.time() - _stats["last_text_at"], 1)
+                            if _stats["last_text_at"] else None),
+        "last_text_sample": _stats["last_text_sample"],
+        "pages_seen": len(_watcher.pages_seen) if _watcher else 0,
+        "browser_detail": _watcher.status if _watcher else "starting",
+    }
     return {"model": {"status": classifier.status,
                       "engine": classifier.engine,
                       "error": classifier.error},
             "browser": _browser_status["status"],
             "session": _session_verdict(),
+            "debug": debug,
             "log": list(_log)}
+
+
+@app.post("/api/test-classify")
+async def test_classify(payload: dict):
+    """Dashboard ka 'Test karo' button: sample text turant classify karo.
+    Isse pata chalta hai classifier theek hai ya browser capture atka hai —
+    test verdict de to model theek, browsing par kuch na aaye to capture
+    ki taraf dekho (galat Chrome window / khaali page / Chromium na khula)."""
+    text = (payload or {}).get("text", "") or ""
+    if len(text.strip()) < 10:
+        return {"error": "kam se kam 10 characters ka text do"}
+    result = await asyncio.to_thread(classifier.classify, text)
+    entry = _record_verdict(result, text, "Test (sample text)", "test://")
+    await _broadcast({"type": "verdict", **entry})
+    return entry
 
 
 @app.websocket("/ws")

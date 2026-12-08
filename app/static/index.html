@@ -55,6 +55,11 @@ baat <b>MAN</b> ki ho rahi hai ya <b>WOMAN</b> ki.</div>
     <span id="pctWoman">0%</span></div>
 </div>
 <div class="status" id="statusLine"><span class="spin"></span> Model load ho raha hai…</div>
+<div class="status" id="debugLine">Text mila: 0 chars • queue: 0 • verdicts: 0 • pages: 0</div>
+<div style="margin:0 0 16px">
+  <button id="testBtn" style="font:inherit;padding:8px 14px;border-radius:8px;border:0;background:#1d4ed8;color:#fff;cursor:pointer">🔍 Test karo (sample text)</button>
+  <span id="testHint" style="font-size:12px;color:#9aa;margin-left:8px">Test verdict de to classifier theek hai — phir browsing capture atka hai.</span>
+</div>
 
 <h3 style="margin:18px 0 8px">Live log (naya text → verdict)</h3>
 <div id="log"></div>
@@ -102,14 +107,33 @@ function connect() {
   ws.onclose = () => setTimeout(connect, 2000);
 }
 connect();
+document.getElementById('testBtn').onclick = async () => {
+  const btn = document.getElementById('testBtn');
+  btn.disabled = true; btn.textContent = 'Test ho raha hai…';
+  try {
+    const r = await fetch('/api/test-classify', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: 'She won the gold medal in the finals yesterday. Her coach said she trained for six years for this moment, and her family watched proudly as the young woman lifted the trophy.'})});
+    const e = await r.json();
+    if (e.error) { document.getElementById('testHint').textContent = e.error; }
+    else { addEntry(e); setSession(e.session);
+      document.getElementById('testHint').textContent = 'Test verdict aa gaya — classifier theek hai. Browsing par kuch na aaye to capture atka hai (galat Chrome window ya khaali page).'; }
+  } catch (err) { document.getElementById('testHint').textContent = 'Test fail: ' + err; }
+  btn.disabled = false; btn.textContent = '🔍 Test karo (sample text)';
+};
 setInterval(async () => {
   try {
     const s = await (await fetch('/api/status')).json();
     statusLine.innerHTML = 'Model: <b>' + s.model.status + ' (' + s.model.engine + ')</b>' +
       ' · Browser: <b>' + s.browser + '</b>' +
       (s.model.error ? ' · <span style="color:#f88">' + s.model.error + '</span>' : '');
+    const d = s.debug || {};
+    document.getElementById('debugLine').textContent =
+      'Text mila: ' + (d.captured_chars || 0) + ' chars • queue: ' + (d.queued_chars || 0) +
+      ' • verdicts: ' + (d.verdicts || 0) + ' • pages: ' + (d.pages_seen || 0) +
+      (d.last_text_ago_s != null ? ' • aakhri text ' + d.last_text_ago_s + 's pehle' : ' • abhi tak koi text nahi mila');
   } catch (e) {}
-}, 4000);
+}, 2000);
 </script>
 </body>
 </html>

@@ -62,6 +62,9 @@ class PageWatcher:
         self._seen: dict[str, set[str]] = {}
         self._emitted: set[str] = set()  # dono streams ke duplicate rokne ko
         self.status = "starting"
+        self.pages_seen: set[str] = set()
+        self.chunks_emitted = 0
+        self.last_text_at = None
 
     async def run(self) -> None:
         from playwright.async_api import async_playwright
@@ -69,19 +72,36 @@ class PageWatcher:
         async with async_playwright() as pw:
             headless = os.environ.get("HEADLESS", "") == "1"
             exe = os.environ.get("CHROMIUM_PATH") or None
-            self.browser = await pw.chromium.launch(
-                headless=headless, executable_path=exe)
+            try:
+                self.browser = await pw.chromium.launch(
+                    headless=headless, executable_path=exe)
+            except Exception as exc:
+                # WSL me display na mile to headful launch fail hota hai —
+                # tab headless me chalao taaki dashboard + test button to
+                # kaam karein, aur status me saaf likho ki window nahi khuli.
+                if headless:
+                    raise
+                self.status = (f"headful launch fail ({exc}) — "
+                               "headless fallback chalu hai")
+                self.browser = await pw.chromium.launch(
+                    headless=True, executable_path=exe)
+                self.status = ("running-headless: Chromium window nahi khuli "
+                               "(display nahi mila) — browsing capture ke liye "
+                               "WSLg/display chahiye; test button se classifier "
+                               "check kar sakte ho")
             self.context = await self.browser.new_context()
             await self.context.add_init_script(
                 f"({OBSERVER_JS})()")
             page = await self.context.new_page()
             await page.goto(self.start_url)
-            self.status = "running"
+            if self.status == "starting":
+                self.status = "running"
             while True:
                 if self.browser and not self.browser.is_connected():
                     self.status = "closed"
                     break
                 for pg in list(self.context.pages):
+                    self.pages_seen.add(pg.url)
                     await self._poll_page(pg)
                 await asyncio.sleep(1.0)
 
@@ -107,7 +127,7 @@ class PageWatcher:
                 seen = self._seen.setdefault(url, set())
                 for line in text.split("\n"):
                     line = " ".join(line.split())
-                    if len(line) < 25:
+                    if len(line) < 12:
                         continue
                     h = hashlib.md5(line.encode()).hexdigest()
                     if h not in seen:
@@ -126,6 +146,9 @@ class PageWatcher:
         if h in self._emitted:
             return  # observer aur diff dono se aaya — ek hi baar bhejo
         self._emitted.add(h)
+        import time as _time
+        self.chunks_emitted += 1
+        self.last_text_at = _time.time()
         if len(self._emitted) > 4000:
             self._emitted = set(list(self._emitted)[-2000:])
         self.on_text(title or "", url or "", text)
